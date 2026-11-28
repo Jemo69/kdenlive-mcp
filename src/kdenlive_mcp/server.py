@@ -492,7 +492,16 @@ def kdenlive_add_track(
 
     tractor = project.make_track_tractor(kind, label)
     tractor_id = tractor.get("id", "")
-    project.root.append(tractor)
+    # make_track_tractor appends the track's playlists to the end of the
+    # document.  MLT resolves references in document order and Kdenlive wants
+    # the project tractor last, so define the playlists and the track tractor
+    # just before the sequence tractor that references them.
+    for track_el in tractor.findall("track"):
+        playlist_el = project.element_by_id(track_el.get("producer", ""))
+        if playlist_el is not None:
+            project.root.remove(playlist_el)
+            project.insert_element(playlist_el, before=seq.tractor)
+    project.insert_element(tractor, before=seq.tractor)
     project.insert_track_into_sequence(seq, tractor_id, index)
 
     _save(project, operation="add_track")
@@ -741,8 +750,32 @@ def kdenlive_trim_clip(
             f"The out point ({end_in}) is beyond the end of the source media ({total - 1} frames)"
         )
 
+    # A trim must not ripple: clips after this one keep their timeline
+    # positions.  Shortening leaves a gap; lengthening eats into the gap that
+    # follows and refuses to overlap the next clip.
+    playlist = target_track.playlist
+    siblings = list(playlist)
+    slot = siblings.index(timeline_clip.entry)
+    following = siblings[slot + 1] if slot + 1 < len(siblings) else None
+    delta = timeline_clip.length - (end_in - start_in + 1)
+    if delta < 0 and following is not None:
+        needed = -delta
+        gap = project._blank_length(following, fps) if following.tag == "blank" else 0
+        if gap < needed:
+            raise ToolError(
+                f"Lengthening the clip by {needed} frames would overlap the next clip "
+                f"(only {gap} frames of gap follow it)"
+            )
+        if gap == needed:
+            playlist.remove(following)
+        else:
+            following.set("length", format_clock(gap - needed, fps))
+
     timeline_clip.entry.set("in", format_clock(start_in, fps))
     timeline_clip.entry.set("out", format_clock(end_in, fps))
+    if delta > 0 and following is not None:
+        playlist.insert(slot + 1, project._blank(delta, fps))
+        project.merge_blanks(playlist)
     _save(project, operation="trim_clip")
     return _ok(
         clip_id=timeline_clip.clip_id,

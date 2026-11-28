@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import schema
-from .binaries import to_wsl_path
+from .binaries import is_wsl, to_wsl_path
 from .mltxml import (
     INTERNAL_ADDED,
     MAIN_BIN_ID,
@@ -85,9 +85,10 @@ def resolve_media_path(project: MltProject, resource: str) -> Path | None:
     text = resource.strip()
     if not text or text.startswith(("http://", "https://", "#")):
         return None
-    # An absolute Windows path only exists for us under WSL.
+    # An absolute Windows path must be mapped to /mnt/<drive>/... only when
+    # running under WSL; natively on Windows it is already a valid path.
     if len(text) > 2 and text[1] == ":" and text[2] in "\\/":
-        return Path(to_wsl_path(text))
+        return Path(to_wsl_path(text)) if is_wsl() else Path(text)
     path = Path(text)
     if path.is_absolute():
         return path
