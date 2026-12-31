@@ -219,13 +219,20 @@ def get_property(element: ET.Element | None, name: str) -> str | None:
 
 def set_property(element: ET.Element, name: str, value: str | None) -> ET.Element:
     """Set (or create) a child ``<property name=...>``."""
-    for child in element.findall("property"):
+    existing = element.findall("property")
+    for child in existing:
         if child.get("name") == name:
             child.text = value
             return child
-    prop = ET.SubElement(element, "property")
+    # MLT and Kdenlive keep <property> children ahead of <track>, <entry>,
+    # <filter> and <transition>; appending would put it after them, which is
+    # invalid inside a <tractor>.  Insert right after the last property.
+    prop = ET.Element("property")
     prop.set("name", name)
     prop.text = value
+    children = list(element)
+    index = children.index(existing[-1]) + 1 if existing else 0
+    element.insert(index, prop)
     return prop
 
 
@@ -844,11 +851,14 @@ class MltProject:
                 continue
             kind = "audio" if (get_property(element, "kdenlive:audio_track") or "0") == "1" else "video"
             track_name = get_property(element, "kdenlive:track_name") or ""
-            playlists = [
-                self.element_by_id(t.get("producer", "")) or t
-                for t in element.findall("track")
-            ]
-            playlists = [p for p in playlists if p is not None and p.tag == "playlist"]
+            # NB: an ET.Element with no children is falsy, so an empty
+            # ``<playlist/>`` (a perfectly valid empty track) must be tested
+            # with ``is None`` -- ``element_by_id(...) or t`` dropped it.
+            playlists = []
+            for t in element.findall("track"):
+                found = self.element_by_id(t.get("producer", ""))
+                if found is not None and found.tag == "playlist":
+                    playlists.append(found)
             tracks.append(
                 Track(
                     tractor=element,

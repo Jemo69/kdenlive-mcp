@@ -85,7 +85,16 @@ class RenderRequest:
         if self.bitrate:
             args.append(f"bitrate={self.bitrate}")
         if self.scale:
-            args.append(f"scale={self.scale}")
+            # The tool documents ``scale`` as an output size such as
+            # "1280x720", but MLT's consumer ``scale`` is a numeric factor:
+            # "360x640" was read as 360 and produced a 259200-pixel-wide
+            # frame that crashed melt.  Map a WxH size onto width/height.
+            size = re.fullmatch(r"\s*(\d+)\s*[x:*]\s*(\d+)\s*", self.scale)
+            if size:
+                args.append(f"width={size.group(1)}")
+                args.append(f"height={size.group(2)}")
+            else:
+                args.append(f"scale={self.scale}")
         if self.audio_bitrate:
             args.append(f"ab={self.audio_bitrate}")
         if self.threads:
